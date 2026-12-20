@@ -1,6 +1,6 @@
 # Application secrets kept in Secret Manager. Terraform creates each secret with
 # a placeholder version only: the real value is added outside Terraform, so it
-# never appears in the code or in the state. With secret_sync_enabled, the GKE
+# never appears in the code or in the state. With gcp_secret_sync, the GKE
 # Secret Manager add-on syncs them into the project namespace.
 
 locals {
@@ -41,8 +41,8 @@ locals {
   }
 
   # Identities and sync objects exist only where the cluster runs the add-on.
-  synced_projects = var.secret_sync_enabled ? local.app_secret_projects : {}
-  synced_secrets  = var.secret_sync_enabled ? local.app_secrets : {}
+  synced_projects = var.gcp_secret_sync ? local.app_secret_projects : {}
+  synced_secrets  = var.gcp_secret_sync ? local.app_secrets : {}
 
   workload_identity_pool = var.workload_identity_pool != "" ? var.workload_identity_pool : "${var.project_id}.svc.id.goog"
 }

@@ -38,7 +38,7 @@ run "secrets_only_by_default" {
 
   assert {
     condition     = length(google_service_account.app_secrets) == 0 && length(kubernetes_manifest.app_secret_sync) == 0 && length(kubernetes_role_v1.app_secret_sync_get) == 0
-    error_message = "Without secret_sync_enabled the module creates no identity and no sync object."
+    error_message = "Without gcp_secret_sync the module creates no identity and no sync object."
   }
 }
 
@@ -46,7 +46,7 @@ run "app_secrets_naming" {
   command = plan
 
   variables {
-    secret_sync_enabled = true
+    gcp_secret_sync = true
   }
 
   assert {

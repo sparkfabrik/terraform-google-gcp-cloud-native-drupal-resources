@@ -238,7 +238,7 @@ variable "redis_port" {
   default     = 6379
 }
 
-variable "secret_sync_enabled" {
+variable "gcp_secret_sync" {
   type        = bool
   description = "If true, the app_secrets are synced into the project namespaces as Kubernetes Secrets by the GKE Secret Manager add-on, which must run on the cluster with secret sync. If false, the module only creates the Secret Manager secrets."
   default     = false
@@ -246,6 +246,6 @@ variable "secret_sync_enabled" {
 
 variable "workload_identity_pool" {
   type        = string
-  description = "The Workload Identity pool of the GKE cluster that runs the Drupal projects, used by the app_secrets sync identity when secret_sync_enabled is true. If empty, it defaults to `<project_id>.svc.id.goog`."
+  description = "The Workload Identity pool of the GKE cluster that runs the Drupal projects, used by the app_secrets sync identity when gcp_secret_sync is true. If empty, it defaults to `<project_id>.svc.id.goog`."
   default     = ""
 }
