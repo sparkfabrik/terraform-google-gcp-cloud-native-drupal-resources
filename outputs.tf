@@ -144,3 +144,15 @@ output "namespaces_network_policy" {
     for namespace, project in local.distinct_namespaces : namespace => project.network_policy == "" ? "none" : project.network_policy
   }
 }
+
+output "app_secrets" {
+  description = "The application secrets, keyed by `<gitlab_project_id>:<release_branch_name>:<name>`: the Secret Manager secret to fill in and, with gcp_secret_sync, the Kubernetes Secret and key the application reads it from."
+  value = {
+    for k, s in local.app_secrets : k => {
+      secret_manager_secret = google_secret_manager_secret.app[k].id
+      namespace             = s.namespace
+      kubernetes_secret     = var.gcp_secret_sync ? s.k8s_name : null
+      kubernetes_secret_key = var.gcp_secret_sync ? coalesce(s.target_key, s.name) : null
+    }
+  }
+}

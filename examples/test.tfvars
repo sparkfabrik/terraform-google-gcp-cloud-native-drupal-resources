@@ -5,6 +5,10 @@ my_drupal_projects_list = [
     project_name                    = "corporate"
     bucket_enable_disaster_recovery = false
     release_branch_name             = "stage"
+    app_secrets = [
+      { name = "openai-api-key", target_key = "OPENAI_API_KEY" },
+      { name = "mailgun-api-key" },
+    ]
   },
   {
     gitlab_project_id               = 2

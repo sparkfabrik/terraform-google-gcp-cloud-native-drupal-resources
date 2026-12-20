@@ -34,6 +34,10 @@ variable "my_drupal_projects_list" {
     bucket_tag_list                 = optional(list(string), [])
     bucket_obj_adm                  = optional(list(string), [])
     bucket_obj_vwr                  = optional(list(string), [])
+    app_secrets = optional(list(object({
+      name       = string
+      target_key = optional(string, null)
+    })), [])
   }))
   default = []
 }

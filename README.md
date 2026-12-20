@@ -87,6 +87,11 @@ The variable structure is the following:
     #  The duration in seconds that soft-deleted objects in the bucket will be retained and cannot be permanently 
     #  deleted. Default value is 604800. 
     bucket_soft_delete_retention_seconds = optional(number, 604800)
+    # Application secrets kept in Secret Manager and synced into the namespace, see below.
+    app_secrets = optional(list(object({
+      name       = string
+      target_key = optional(string, null)
+    })), [])
   }
 ```
 
@@ -100,6 +105,45 @@ terraform output helm_values_for_databases
 terraform output helm_values_for_buckets
 ```
 
+## Application secrets
+
+`app_secrets` keeps application secrets, such as API keys, in Secret Manager,
+which must be enabled in `project_id`. For each entry the module creates the
+Secret Manager secret `<project_name>-<gitlab_project_id>-<release_branch_name>-<name>`,
+with a `__placeholder__` version only.
+
+Set `gcp_secret_sync = true` to also sync them into the project namespace
+with the
+[GKE Secret Manager add-on](https://cloud.google.com/kubernetes-engine/docs/how-to/secret-manager),
+which must run on the cluster with secret sync and rotation
+(`--enable-secret-sync-rotation`), so a new version replaces the placeholder.
+The module then adds:
+
+- a `SecretProviderClass` and a `SecretSync` per entry, writing the Kubernetes
+  Secret `<helm_release_name or drupal-<branch>-<id>>-app-<name>` with one key:
+  `target_key`, or the secret name when unset;
+- per project, a secrets-only GCP service account `drupal-<id>-<branch>-secrets`
+  that can read only its own secrets, bound
+  through Workload Identity to a Kubernetes service account `<prefix>-secret-sync`
+  that application pods do not use;
+- a Role that lets the sync controller read only the Secrets it writes.
+
+```terraform
+app_secrets = [
+  { name = "openai-api-key", target_key = "OPENAI_API_KEY" },
+]
+```
+
+Terraform never holds the real value. Add it as a new version; with secret sync,
+the Kubernetes Secret follows within the add-on's rotation interval:
+
+```sh
+printf '%s' "$VALUE" | gcloud secrets versions add <secret_id> --project <project_id> --data-file=-
+```
+
+The `app_secrets` output lists, for each entry, the secret to fill in and the
+Kubernetes Secret and key the application reads.
+
 If you need to import an existing bucket or database/user, you can specify the
 `bucket_name`, `database_name` and `database_user_name`. You also need to disable
 the random suffix `bucket_append_random_suffix` for the bucket name.
@@ -109,15 +153,15 @@ the random suffix `bucket_append_random_suffix` for the bucket name.
 
 | Name | Version |
 |------|---------|
-| <a name="provider_google"></a> [google](#provider\_google) | >= 4.47.0 |
-| <a name="provider_kubernetes"></a> [kubernetes](#provider\_kubernetes) | >= 2.19 |
-| <a name="provider_random"></a> [random](#provider\_random) | >= 3.7.0 |
+| <a name="provider_google"></a> [google](#provider\_google) | 8.12.0 |
+| <a name="provider_kubernetes"></a> [kubernetes](#provider\_kubernetes) | 3.6.0 |
+| <a name="provider_random"></a> [random](#provider\_random) | 3.9.1 |
 ## Requirements
 
 | Name | Version |
 |------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.2 |
-| <a name="requirement_google"></a> [google](#requirement\_google) | >= 4.47.0 |
+| <a name="requirement_google"></a> [google](#requirement\_google) | >= 4.83.0 |
 | <a name="requirement_kubernetes"></a> [kubernetes](#requirement\_kubernetes) | >= 2.19 |
 | <a name="requirement_random"></a> [random](#requirement\_random) | >= 3.7.0 |
 ## Inputs
@@ -136,7 +180,8 @@ the random suffix `bucket_append_random_suffix` for the bucket name.
 | <a name="input_create_cloudsql_dumps_bucket"></a> [create\_cloudsql\_dumps\_bucket](#input\_create\_cloudsql\_dumps\_bucket) | If true, the module will create a Google Storage bucket that can be used as a destination for CloudSQL dumps. The bucket will also be tagged with the global tags. | `bool` | `false` | no |
 | <a name="input_create_databases_and_users"></a> [create\_databases\_and\_users](#input\_create\_databases\_and\_users) | If true, the module will create a user and a database for each project. | `bool` | `true` | no |
 | <a name="input_default_k8s_labels"></a> [default\_k8s\_labels](#input\_default\_k8s\_labels) | A map of labels to be applied to all the kubernetes resources created by this module. If a resource specify a map of labels, the default labels will merged with those specified in the resource. | `map(string)` | <pre>{<br/>  "managed-by": "terraform"<br/>}</pre> | no |
-| <a name="input_drupal_projects_list"></a> [drupal\_projects\_list](#input\_drupal\_projects\_list) | The list of Drupal projects, add a project name and this will create all infrastructure resources needed to run your project (bucket, database, user with relative credentials). Database resources are created in the CloudSQL instance you specified. Please not that you can assign only a database to a single user, the same user cannot be assigned to multiple databases. The default values are thought for a production environment, they will need to be adjusted accordingly for a stage environment. | <pre>list(object({<br/>    project_name                         = string<br/>    gitlab_project_id                    = number<br/>    release_branch_name                  = optional(string, "main")<br/>    kubernetes_namespace                 = optional(string, null)<br/>    kubernetes_namespace_labels          = optional(map(string), {})<br/>    helm_release_name                    = optional(string, null)<br/>    database_name                        = optional(string, null)<br/>    database_user_name                   = optional(string, null)<br/>    database_host                        = optional(string, null)<br/>    database_port                        = optional(number, 3306)<br/>    bucket_name                          = optional(string, null)<br/>    bucket_host                          = optional(string, "storage.googleapis.com")<br/>    bucket_append_random_suffix          = optional(bool, true)<br/>    bucket_location                      = optional(string, null)<br/>    bucket_storage_class                 = optional(string, "STANDARD")<br/>    bucket_enable_versioning             = optional(bool, true)<br/>    bucket_enable_disaster_recovery      = optional(bool, true)<br/>    bucket_force_destroy                 = optional(bool, false)<br/>    bucket_legacy_public_files_path      = optional(string, "/public")<br/>    bucket_set_all_users_as_viewer       = optional(bool, false)<br/>    bucket_labels                        = optional(map(string), {})<br/>    bucket_tag_list                      = optional(list(string), [])<br/>    bucket_obj_adm                       = optional(list(string), [])<br/>    bucket_obj_vwr                       = optional(list(string), [])<br/>    bucket_soft_delete_retention_seconds = optional(number, 0)<br/>    redis_host                           = optional(string, "")<br/>    redis_port                           = optional(number, 6379)<br/>    network_policy                       = optional(string, "")<br/>    network_policy_acme_port             = optional(number, 8089)<br/>    network_policy_acme_labels = optional(map(string),<br/>      {<br/>        "acme.cert-manager.io/http01-solver" = "true"<br/>      }<br/>    )<br/>  }))</pre> | n/a | yes |
+| <a name="input_drupal_projects_list"></a> [drupal\_projects\_list](#input\_drupal\_projects\_list) | The list of Drupal projects, add a project name and this will create all infrastructure resources needed to run your project (bucket, database, user with relative credentials). Database resources are created in the CloudSQL instance you specified. Please not that you can assign only a database to a single user, the same user cannot be assigned to multiple databases. The default values are thought for a production environment, they will need to be adjusted accordingly for a stage environment. | <pre>list(object({<br/>    project_name                         = string<br/>    gitlab_project_id                    = number<br/>    release_branch_name                  = optional(string, "main")<br/>    kubernetes_namespace                 = optional(string, null)<br/>    kubernetes_namespace_labels          = optional(map(string), {})<br/>    helm_release_name                    = optional(string, null)<br/>    database_name                        = optional(string, null)<br/>    database_user_name                   = optional(string, null)<br/>    database_host                        = optional(string, null)<br/>    database_port                        = optional(number, 3306)<br/>    bucket_name                          = optional(string, null)<br/>    bucket_host                          = optional(string, "storage.googleapis.com")<br/>    bucket_append_random_suffix          = optional(bool, true)<br/>    bucket_location                      = optional(string, null)<br/>    bucket_storage_class                 = optional(string, "STANDARD")<br/>    bucket_enable_versioning             = optional(bool, true)<br/>    bucket_enable_disaster_recovery      = optional(bool, true)<br/>    bucket_force_destroy                 = optional(bool, false)<br/>    bucket_legacy_public_files_path      = optional(string, "/public")<br/>    bucket_set_all_users_as_viewer       = optional(bool, false)<br/>    bucket_labels                        = optional(map(string), {})<br/>    bucket_tag_list                      = optional(list(string), [])<br/>    bucket_obj_adm                       = optional(list(string), [])<br/>    bucket_obj_vwr                       = optional(list(string), [])<br/>    bucket_soft_delete_retention_seconds = optional(number, 0)<br/>    redis_host                           = optional(string, "")<br/>    redis_port                           = optional(number, 6379)<br/>    network_policy                       = optional(string, "")<br/>    network_policy_acme_port             = optional(number, 8089)<br/>    network_policy_acme_labels = optional(map(string),<br/>      {<br/>        "acme.cert-manager.io/http01-solver" = "true"<br/>      }<br/>    )<br/>    app_secrets = optional(list(object({<br/>      name       = string<br/>      target_key = optional(string, null)<br/>    })), [])<br/>  }))</pre> | n/a | yes |
+| <a name="input_gcp_secret_sync"></a> [gcp\_secret\_sync](#input\_gcp\_secret\_sync) | If true, the app\_secrets are synced into the project namespaces as Kubernetes Secrets by the GKE Secret Manager add-on, which must run on the cluster with secret sync. If false, the module only creates the Secret Manager secrets. | `bool` | `false` | no |
 | <a name="input_global_tags"></a> [global\_tags](#input\_global\_tags) | A list of tags to be applied to all the drupal buckets, in the form <TAG\_KEY\_SHORTNAME>/<TAG\_VALUE\_SHORTNAME>. If a resource specify a list of tags, the global tags will be overridden and replaced by those specified in the resource. Please note that actually only the buckets are tagged by this module. | `list(string)` | `[]` | no |
 | <a name="input_logging_bucket_name"></a> [logging\_bucket\_name](#input\_logging\_bucket\_name) | The name of the logging bucket. If empty, no logging bucket will be added and bucket logs will be disabled. | `string` | `""` | no |
 | <a name="input_permissions_refresh_id"></a> [permissions\_refresh\_id](#input\_permissions\_refresh\_id) | Optional identifier used to force Terraform to rerun the proxy/grant scripts without recreating users. Change the value whenever you need to reapply permissions. | `string` | `""` | no |
@@ -145,10 +190,12 @@ the random suffix `bucket_append_random_suffix` for the bucket name.
 | <a name="input_redis_port"></a> [redis\_port](#input\_redis\_port) | The Redis port to be used by all the Drupal projects. If not specified, the port must be specified in each project of the drupal\_projects\_list variable. | `number` | `6379` | no |
 | <a name="input_region"></a> [region](#input\_region) | The region in which the resources belongs. | `string` | n/a | yes |
 | <a name="input_use_existing_kubernetes_namespaces"></a> [use\_existing\_kubernetes\_namespaces](#input\_use\_existing\_kubernetes\_namespaces) | If false, the module will create the various namespaces for Kubernetes resources (secrets). Set to true to prevent at a global level the namespaces creation, useful if the namespaces have been created outside of Terraform, for example, by the Helm release during the deploy of the application or in other ways. | `bool` | `false` | no |
+| <a name="input_workload_identity_pool"></a> [workload\_identity\_pool](#input\_workload\_identity\_pool) | The Workload Identity pool of the GKE cluster that runs the Drupal projects, used by the app\_secrets sync identity when gcp\_secret\_sync is true. If empty, it defaults to `<project_id>.svc.id.goog`. | `string` | `""` | no |
 ## Outputs
 
 | Name | Description |
 |------|-------------|
+| <a name="output_app_secrets"></a> [app\_secrets](#output\_app\_secrets) | The application secrets, keyed by `<gitlab_project_id>:<release_branch_name>:<name>`: the Secret Manager secret to fill in and, with gcp\_secret\_sync, the Kubernetes Secret and key the application reads it from. |
 | <a name="output_cloudsql_dumps_bucket_name"></a> [cloudsql\_dumps\_bucket\_name](#output\_cloudsql\_dumps\_bucket\_name) | CloudSQL dumps bucket name. |
 | <a name="output_details_of_used_tag_keys"></a> [details\_of\_used\_tag\_keys](#output\_details\_of\_used\_tag\_keys) | Details of the tag keys passed to this module. |
 | <a name="output_details_of_used_tag_values"></a> [details\_of\_used\_tag\_values](#output\_details\_of\_used\_tag\_values) | Details of the tag values passed to this module. |
@@ -166,15 +213,25 @@ the random suffix `bucket_append_random_suffix` for the bucket name.
 
 | Name | Type |
 |------|------|
+| [google_secret_manager_secret.app](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/secret_manager_secret) | resource |
+| [google_secret_manager_secret_iam_member.app_accessor](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/secret_manager_secret_iam_member) | resource |
+| [google_secret_manager_secret_version.app_placeholder](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/secret_manager_secret_version) | resource |
+| [google_service_account.app_secrets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
+| [google_service_account_iam_member.app_secrets_workload_identity](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_storage_bucket.cloudsql_dumps](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket) | resource |
 | [google_storage_bucket_iam_member.cloudsql_dumps_bucket_writer](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket_iam_member) | resource |
 | [google_tags_location_tag_binding.binding](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/tags_location_tag_binding) | resource |
+| [kubernetes_manifest.app_secret_provider_class](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/manifest) | resource |
+| [kubernetes_manifest.app_secret_sync](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/manifest) | resource |
 | [kubernetes_namespace.namespace](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/namespace) | resource |
 | [kubernetes_network_policy_v1.acme](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/network_policy_v1) | resource |
 | [kubernetes_network_policy_v1.this](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/network_policy_v1) | resource |
+| [kubernetes_role_binding_v1.app_secret_sync_get](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/role_binding_v1) | resource |
+| [kubernetes_role_v1.app_secret_sync_get](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/role_v1) | resource |
 | [kubernetes_secret.bucket_secret_name](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/secret) | resource |
 | [kubernetes_secret.database_secret_name](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/secret) | resource |
 | [kubernetes_secret_v1.redis](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/secret_v1) | resource |
+| [kubernetes_service_account_v1.app_secrets](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/service_account_v1) | resource |
 | [random_id.cloudsql_dumps_bucket_name_suffix](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/id) | resource |
 | [google_sql_database_instance.cloudsql_instance](https://registry.terraform.io/providers/hashicorp/google/latest/docs/data-sources/sql_database_instance) | data source |
 | [google_tags_tag_key.tag_keys](https://registry.terraform.io/providers/hashicorp/google/latest/docs/data-sources/tags_tag_key) | data source |
