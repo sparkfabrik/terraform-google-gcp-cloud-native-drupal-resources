@@ -20,8 +20,10 @@ locals {
     if length(p.app_secrets) > 0
   }
 
+  # The hash covers the original project ID and branch, so it also separates
+  # branches that only differ in characters the normalization replaced.
   app_secret_account_ids = {
-    for k, p in local.app_secret_projects : k => "${length(p.account_base) <= 22 ? p.account_base : "${trimsuffix(substr(p.account_base, 0, 15), "-")}-${substr(sha1(p.account_base), 0, 6)}"}-secrets"
+    for k, p in local.app_secret_projects : k => "${length(p.account_base) <= 22 && p.account_base == "drupal-${replace(k, ":", "-")}" ? p.account_base : "${trimsuffix(substr(p.account_base, 0, 15), "-")}-${substr(sha1(k), 0, 6)}"}-secrets"
   }
 
   app_secrets = {
@@ -45,10 +47,26 @@ locals {
   }
 
   # Kubernetes Secrets written by the SecretSync objects, grouped by namespace.
-  app_secret_names_by_namespace = {
-    for ns in distinct([for s in local.synced_secrets : s.namespace]) :
-    ns => sort([for s in local.synced_secrets : s.k8s_name if s.namespace == ns])
+  # One read Role per project, so several projects or module instances can share
+  # a namespace.
+  app_secret_names_by_project = {
+    for k, p in local.synced_projects : k => {
+      namespace = p.namespace
+      role_name = "${p.prefix}-secret-sync-get"
+      names     = sort([for s in local.synced_secrets : s.k8s_name if s.project_key == k])
+    }
   }
+
+  # Names that must stay unique: Secret Manager IDs in the project, and Kubernetes
+  # Secrets per namespace, including the bucket, db-user and redis Secrets.
+  app_secret_ids   = [for s in local.app_secrets : s.secret_id]
+  app_sync_targets = [for s in local.synced_secrets : "${s.namespace}/${s.k8s_name}"]
+  builtin_secret_targets = flatten([
+    for p in var.drupal_projects_list : [
+      for suffix in ["bucket", "db-user", "redis"] :
+      "${p.kubernetes_namespace == null ? "${p.project_name}-${p.gitlab_project_id}-${p.release_branch_name}" : p.kubernetes_namespace}/${p.helm_release_name == null ? "drupal-${p.release_branch_name}-${p.gitlab_project_id}" : p.helm_release_name}-${suffix}"
+    ]
+  ])
 
   # Identities and sync objects exist only where the cluster runs the add-on.
   synced_projects = var.gcp_secret_sync ? local.app_secret_projects : {}
@@ -62,6 +80,13 @@ resource "google_secret_manager_secret" "app" {
 
   project   = var.project_id
   secret_id = each.value.secret_id
+
+  lifecycle {
+    precondition {
+      condition     = length(distinct(local.app_secret_ids)) == length(local.app_secret_ids)
+      error_message = "Two app_secrets resolve to the same Secret Manager ID; rename one of them."
+    }
+  }
 
   replication {
     auto {}
@@ -181,6 +206,16 @@ resource "kubernetes_manifest" "app_secret_sync" {
     }
   }
 
+  lifecycle {
+    precondition {
+      condition = (
+        length(distinct(local.app_sync_targets)) == length(local.app_sync_targets) &&
+        length(setintersection(toset(local.app_sync_targets), toset(local.builtin_secret_targets))) == 0
+      )
+      error_message = "Two synced app_secrets, or an app secret and a bucket, db-user or redis Secret, resolve to the same Kubernetes Secret; rename the app secret."
+    }
+  }
+
   depends_on = [
     kubernetes_service_account_v1.app_secrets,
     google_service_account_iam_member.app_secrets_workload_identity,
@@ -194,18 +229,18 @@ resource "kubernetes_manifest" "app_secret_sync" {
 # other Secret: the add-on's ClusterRole grants only create and patch, and the
 # controller reads each target Secret on every poll.
 resource "kubernetes_role_v1" "app_secret_sync_get" {
-  for_each = local.app_secret_names_by_namespace
+  for_each = local.app_secret_names_by_project
 
   metadata {
-    name      = "secret-manager-sync-get"
-    namespace = var.use_existing_kubernetes_namespaces ? each.key : kubernetes_namespace.namespace[each.key].metadata[0].name
+    name      = each.value.role_name
+    namespace = var.use_existing_kubernetes_namespaces ? each.value.namespace : kubernetes_namespace.namespace[each.value.namespace].metadata[0].name
     labels    = var.default_k8s_labels
   }
 
   rule {
     api_groups     = [""]
     resources      = ["secrets"]
-    resource_names = each.value
+    resource_names = each.value.names
     verbs          = ["get"]
   }
 }

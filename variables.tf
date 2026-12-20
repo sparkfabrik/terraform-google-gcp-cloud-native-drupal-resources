@@ -162,10 +162,10 @@ variable "drupal_projects_list" {
   validation {
     condition = alltrue(flatten([
       for p in var.drupal_projects_list : [
-        for s in p.app_secrets : s.target_key == null || can(regex("^[-._a-zA-Z0-9]{1,253}$", s.target_key))
+        for s in p.app_secrets : s.target_key == null || (can(regex("^[-._a-zA-Z0-9]{1,253}$", s.target_key)) && s.target_key != "." && !startswith(s.target_key, ".."))
       ]
     ]))
-    error_message = "Each app_secrets target_key must be a valid Kubernetes Secret key: 1 to 253 characters among letters, digits, '-', '_' and '.'."
+    error_message = "Each app_secrets target_key must be a valid Kubernetes Secret key: 1 to 253 characters among letters, digits, '-', '_' and '.', not '.' and not starting with '..'."
   }
 
   validation {
