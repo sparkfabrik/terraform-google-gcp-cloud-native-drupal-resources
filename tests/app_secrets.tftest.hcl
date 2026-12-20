@@ -23,8 +23,31 @@ variables {
   ]
 }
 
+run "secrets_only_by_default" {
+  command = plan
+
+  assert {
+    condition     = google_secret_manager_secret.app["42-main-openai-api-key"].secret_id == "website-42-main-openai-api-key"
+    error_message = "The Secret Manager secret is named <namespace>-<name>."
+  }
+
+  assert {
+    condition     = google_secret_manager_secret_version.app_placeholder["42-main-openai-api-key"].secret_data == "__placeholder__"
+    error_message = "Each secret starts with a placeholder version."
+  }
+
+  assert {
+    condition     = length(google_service_account.app_secrets) == 0 && length(kubernetes_manifest.app_secret_sync) == 0 && length(kubernetes_role_v1.app_secret_sync_get) == 0
+    error_message = "Without secret_sync_enabled the module creates no identity and no sync object."
+  }
+}
+
 run "app_secrets_naming" {
   command = plan
+
+  variables {
+    secret_sync_enabled = true
+  }
 
   assert {
     condition     = google_secret_manager_secret.app["42-main-openai-api-key"].secret_id == "website-42-main-openai-api-key"

@@ -1,7 +1,7 @@
-# Application secrets kept in Secret Manager and synced into the project
-# namespace by the GKE Secret Manager add-on (SecretProviderClass + SecretSync).
-# Terraform creates each secret with a placeholder version only: the real value
-# is added outside Terraform, so it never appears in the code or in the state.
+# Application secrets kept in Secret Manager. Terraform creates each secret with
+# a placeholder version only: the real value is added outside Terraform, so it
+# never appears in the code or in the state. With secret_sync_enabled, the GKE
+# Secret Manager add-on syncs them into the project namespace.
 
 locals {
   app_secret_projects = {
@@ -36,9 +36,13 @@ locals {
 
   # Kubernetes Secrets written by the SecretSync objects, grouped by namespace.
   app_secret_names_by_namespace = {
-    for ns in distinct([for s in local.app_secrets : s.namespace]) :
-    ns => sort([for s in local.app_secrets : s.k8s_name if s.namespace == ns])
+    for ns in distinct([for s in local.synced_secrets : s.namespace]) :
+    ns => sort([for s in local.synced_secrets : s.k8s_name if s.namespace == ns])
   }
+
+  # Identities and sync objects exist only where the cluster runs the add-on.
+  synced_projects = var.secret_sync_enabled ? local.app_secret_projects : {}
+  synced_secrets  = var.secret_sync_enabled ? local.app_secrets : {}
 
   workload_identity_pool = var.workload_identity_pool != "" ? var.workload_identity_pool : "${var.project_id}.svc.id.goog"
 }
@@ -75,7 +79,7 @@ resource "google_secret_manager_secret_version" "app_placeholder" {
 
 # One GCP identity per project, allowed to read only that project's secrets.
 resource "google_service_account" "app_secrets" {
-  for_each = local.app_secret_projects
+  for_each = local.synced_projects
 
   project      = var.project_id
   account_id   = each.value.account_id
@@ -83,7 +87,7 @@ resource "google_service_account" "app_secrets" {
 }
 
 resource "google_secret_manager_secret_iam_member" "app_accessor" {
-  for_each = local.app_secrets
+  for_each = local.synced_secrets
 
   project   = var.project_id
   secret_id = google_secret_manager_secret.app[each.key].secret_id
@@ -94,7 +98,7 @@ resource "google_secret_manager_secret_iam_member" "app_accessor" {
 # The dedicated Kubernetes service account the SecretSync objects run as. No
 # application pod uses it, so the application itself gains no Secret Manager access.
 resource "kubernetes_service_account_v1" "app_secrets" {
-  for_each = local.app_secret_projects
+  for_each = local.synced_projects
 
   metadata {
     name      = "${each.value.prefix}-secret-sync"
@@ -107,7 +111,7 @@ resource "kubernetes_service_account_v1" "app_secrets" {
 }
 
 resource "google_service_account_iam_member" "app_secrets_workload_identity" {
-  for_each = local.app_secret_projects
+  for_each = local.synced_projects
 
   service_account_id = google_service_account.app_secrets[each.key].name
   role               = "roles/iam.workloadIdentityUser"
@@ -115,7 +119,7 @@ resource "google_service_account_iam_member" "app_secrets_workload_identity" {
 }
 
 resource "kubernetes_manifest" "app_secret_provider_class" {
-  for_each = local.app_secrets
+  for_each = local.synced_secrets
 
   manifest = {
     apiVersion = "secrets-store.csi.x-k8s.io/v1"
@@ -142,7 +146,7 @@ resource "kubernetes_manifest" "app_secret_provider_class" {
 # Writes the Kubernetes Secret <prefix>-<name> with one key: target_key, or the
 # secret name when unset.
 resource "kubernetes_manifest" "app_secret_sync" {
-  for_each = local.app_secrets
+  for_each = local.synced_secrets
 
   manifest = {
     apiVersion = "secret-sync.gke.io/v1"

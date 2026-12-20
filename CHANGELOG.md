@@ -10,7 +10,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `app_secrets` in `drupal_projects_list` creates Secret Manager secrets with a placeholder version and syncs them into the project namespace with the GKE Secret Manager add-on, through a dedicated Workload Identity service account per project.
+- `app_secrets` in `drupal_projects_list` creates Secret Manager secrets with a placeholder version.
+- Variable `secret_sync_enabled` (default `false`) syncs the `app_secrets` into the project namespace with the GKE Secret Manager add-on, through a dedicated Workload Identity service account per project.
 - Variable `workload_identity_pool` sets the Workload Identity pool used by the secret sync identity (default: `<project_id>.svc.id.goog`).
 - Output `app_secrets` lists the Secret Manager secret, Kubernetes Secret and key of each application secret.
 

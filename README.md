@@ -107,23 +107,22 @@ terraform output helm_values_for_buckets
 
 ## Application secrets
 
-`app_secrets` keeps application secrets, such as API keys, in Secret Manager
-and syncs them into the project namespace with the
+`app_secrets` keeps application secrets, such as API keys, in Secret Manager,
+which must be enabled in `project_id`. For each entry the module creates the
+Secret Manager secret `<namespace>-<name>`, with a `__placeholder__` version only.
+
+Set `secret_sync_enabled = true` to also sync them into the project namespace
+with the
 [GKE Secret Manager add-on](https://cloud.google.com/kubernetes-engine/docs/how-to/secret-manager),
-which must be enabled on the cluster with secret sync, and the Secret Manager API
-must be enabled in `project_id`. For each entry the module
-creates:
+which must run on the cluster with secret sync. The module then adds:
 
-- the Secret Manager secret `<namespace>-<name>`, with a `__placeholder__`
-  version only;
-- a `SecretProviderClass` and a `SecretSync` that write the Kubernetes Secret
-  `<helm_release_name or drupal-<branch>-<id>>-<name>`, with one key:
-  `target_key`, or the secret name when unset.
-
-Each project with at least one secret also gets a GCP service account that can
-read only its own secrets, a Kubernetes service account `<prefix>-secret-sync`
-bound to it through Workload Identity, and a Role that lets the sync controller
-read the Secrets it writes. Application pods do not use this identity.
+- a `SecretProviderClass` and a `SecretSync` per entry, writing the Kubernetes
+  Secret `<helm_release_name or drupal-<branch>-<id>>-<name>` with one key:
+  `target_key`, or the secret name when unset;
+- per project, a GCP service account that can read only its own secrets, bound
+  through Workload Identity to a Kubernetes service account `<prefix>-secret-sync`
+  that application pods do not use;
+- a Role that lets the sync controller read only the Secrets it writes.
 
 ```terraform
 app_secrets = [
@@ -131,8 +130,8 @@ app_secrets = [
 ]
 ```
 
-Terraform never holds the real value. Add it as a new version; the Kubernetes
-Secret follows within the add-on's rotation interval:
+Terraform never holds the real value. Add it as a new version; with secret sync,
+the Kubernetes Secret follows within the add-on's rotation interval:
 
 ```sh
 printf '%s' "$VALUE" | gcloud secrets versions add <namespace>-<name> --project <project_id> --data-file=-
@@ -185,13 +184,14 @@ the random suffix `bucket_append_random_suffix` for the bucket name.
 | <a name="input_redis_host"></a> [redis\_host](#input\_redis\_host) | The Redis host to be used by all the Drupal projects. If not specified, the host must be specified in each project of the drupal\_projects\_list variable. | `string` | `""` | no |
 | <a name="input_redis_port"></a> [redis\_port](#input\_redis\_port) | The Redis port to be used by all the Drupal projects. If not specified, the port must be specified in each project of the drupal\_projects\_list variable. | `number` | `6379` | no |
 | <a name="input_region"></a> [region](#input\_region) | The region in which the resources belongs. | `string` | n/a | yes |
+| <a name="input_secret_sync_enabled"></a> [secret\_sync\_enabled](#input\_secret\_sync\_enabled) | If true, the app\_secrets are synced into the project namespaces as Kubernetes Secrets by the GKE Secret Manager add-on, which must run on the cluster with secret sync. If false, the module only creates the Secret Manager secrets. | `bool` | `false` | no |
 | <a name="input_use_existing_kubernetes_namespaces"></a> [use\_existing\_kubernetes\_namespaces](#input\_use\_existing\_kubernetes\_namespaces) | If false, the module will create the various namespaces for Kubernetes resources (secrets). Set to true to prevent at a global level the namespaces creation, useful if the namespaces have been created outside of Terraform, for example, by the Helm release during the deploy of the application or in other ways. | `bool` | `false` | no |
-| <a name="input_workload_identity_pool"></a> [workload\_identity\_pool](#input\_workload\_identity\_pool) | The Workload Identity pool of the GKE cluster that runs the Drupal projects, used to let the app\_secrets sync identity read Secret Manager. If empty, it defaults to `<project_id>.svc.id.goog`. | `string` | `""` | no |
+| <a name="input_workload_identity_pool"></a> [workload\_identity\_pool](#input\_workload\_identity\_pool) | The Workload Identity pool of the GKE cluster that runs the Drupal projects, used by the app\_secrets sync identity when secret\_sync\_enabled is true. If empty, it defaults to `<project_id>.svc.id.goog`. | `string` | `""` | no |
 ## Outputs
 
 | Name | Description |
 |------|-------------|
-| <a name="output_app_secrets"></a> [app\_secrets](#output\_app\_secrets) | The application secrets, keyed by `<gitlab_project_id>-<release_branch_name>-<name>`: the Secret Manager secret to fill in, and the Kubernetes Secret and key the application reads it from. |
+| <a name="output_app_secrets"></a> [app\_secrets](#output\_app\_secrets) | The application secrets, keyed by `<gitlab_project_id>-<release_branch_name>-<name>`: the Secret Manager secret to fill in and, with secret\_sync\_enabled, the Kubernetes Secret and key the application reads it from. |
 | <a name="output_cloudsql_dumps_bucket_name"></a> [cloudsql\_dumps\_bucket\_name](#output\_cloudsql\_dumps\_bucket\_name) | CloudSQL dumps bucket name. |
 | <a name="output_details_of_used_tag_keys"></a> [details\_of\_used\_tag\_keys](#output\_details\_of\_used\_tag\_keys) | Details of the tag keys passed to this module. |
 | <a name="output_details_of_used_tag_values"></a> [details\_of\_used\_tag\_values](#output\_details\_of\_used\_tag\_values) | Details of the tag values passed to this module. |
