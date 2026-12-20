@@ -101,6 +101,10 @@ variable "drupal_projects_list" {
         "acme.cert-manager.io/http01-solver" = "true"
       }
     )
+    app_secrets = optional(list(object({
+      name       = string
+      target_key = optional(string, null)
+    })), [])
   }))
 
   validation {
@@ -136,6 +140,23 @@ variable "drupal_projects_list" {
       } : length(network_policies) == 1
     ])
     error_message = "The NetworkPolicy type must be the same for all projects in the same namespace."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for p in var.drupal_projects_list : [
+        for s in p.app_secrets : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", s.name))
+      ]
+    ]))
+    error_message = "Each app_secrets name must be 1 to 63 characters long, with only lowercase letters, numbers and hyphens, starting and ending with a letter or a number."
+  }
+
+  validation {
+    condition = alltrue([
+      for p in var.drupal_projects_list :
+      length(p.app_secrets) == length(distinct([for s in p.app_secrets : s.name]))
+    ])
+    error_message = "The app_secrets names must be unique within a project."
   }
 
   validation {
@@ -215,4 +236,10 @@ variable "redis_port" {
   type        = number
   description = "The Redis port to be used by all the Drupal projects. If not specified, the port must be specified in each project of the drupal_projects_list variable."
   default     = 6379
+}
+
+variable "workload_identity_pool" {
+  type        = string
+  description = "The Workload Identity pool of the GKE cluster that runs the Drupal projects, used to let the app_secrets sync identity read Secret Manager. If empty, it defaults to `<project_id>.svc.id.goog`."
+  default     = ""
 }
