@@ -9,8 +9,8 @@ locals {
     "${p.gitlab_project_id}-${p.release_branch_name}" => {
       namespace = p.kubernetes_namespace == null ? "${p.project_name}-${p.gitlab_project_id}-${p.release_branch_name}" : p.kubernetes_namespace
       prefix    = p.helm_release_name == null ? "drupal-${p.release_branch_name}-${p.gitlab_project_id}" : p.helm_release_name
-      # GCP service account IDs are 6 to 30 characters, lowercase letters, digits and hyphens.
-      account_id = trimsuffix(substr(replace(lower("drupal-${p.gitlab_project_id}-${p.release_branch_name}"), "/[^a-z0-9-]/", "-"), 0, 30), "-")
+      # GCP service account IDs are 6 to 30 characters: the base is cut to keep the -secrets suffix.
+      account_id = "${trimsuffix(substr(replace(lower("drupal-${p.gitlab_project_id}-${p.release_branch_name}"), "/[^a-z0-9-]/", "-"), 0, 22), "-")}-secrets"
     }
     if length(p.app_secrets) > 0
   }

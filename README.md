@@ -119,7 +119,8 @@ which must run on the cluster with secret sync. The module then adds:
 - a `SecretProviderClass` and a `SecretSync` per entry, writing the Kubernetes
   Secret `<helm_release_name or drupal-<branch>-<id>>-<name>` with one key:
   `target_key`, or the secret name when unset;
-- per project, a GCP service account that can read only its own secrets, bound
+- per project, a secrets-only GCP service account `drupal-<id>-<branch>-secrets`
+  that can read only its own secrets, bound
   through Workload Identity to a Kubernetes service account `<prefix>-secret-sync`
   that application pods do not use;
 - a Role that lets the sync controller read only the Secrets it writes.

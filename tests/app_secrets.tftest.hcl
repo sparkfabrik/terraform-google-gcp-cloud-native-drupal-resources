@@ -60,8 +60,8 @@ run "app_secrets_naming" {
   }
 
   assert {
-    condition     = google_service_account.app_secrets["42-main"].account_id == "drupal-42-main"
-    error_message = "One sync identity per project."
+    condition     = google_service_account.app_secrets["42-main"].account_id == "drupal-42-main-secrets"
+    error_message = "One secrets-only sync identity per project."
   }
 
   assert {
@@ -104,4 +104,25 @@ run "rejects_invalid_secret_name" {
   }
 
   expect_failures = [var.drupal_projects_list]
+}
+
+run "long_branch_keeps_secrets_suffix" {
+  command = plan
+
+  variables {
+    gcp_secret_sync = true
+    drupal_projects_list = [
+      {
+        project_name        = "website"
+        gitlab_project_id   = 42
+        release_branch_name = "a-very-long-release-branch"
+        app_secrets         = [{ name = "openai-api-key" }]
+      },
+    ]
+  }
+
+  assert {
+    condition     = google_service_account.app_secrets["42-a-very-long-release-branch"].account_id == "drupal-42-a-very-long-secrets"
+    error_message = "A long branch is cut before the -secrets suffix, within 30 characters."
+  }
 }
