@@ -4,32 +4,42 @@
 # Secret Manager add-on syncs them into the project namespace.
 
 locals {
+  # Keys use ":", which no project ID, git branch or secret name contains, so two
+  # projects or branches never share a key.
   app_secret_projects = {
     for p in var.drupal_projects_list :
-    "${p.gitlab_project_id}-${p.release_branch_name}" => {
+    "${p.gitlab_project_id}:${p.release_branch_name}" => {
       namespace = p.kubernetes_namespace == null ? "${p.project_name}-${p.gitlab_project_id}-${p.release_branch_name}" : p.kubernetes_namespace
       prefix    = p.helm_release_name == null ? "drupal-${p.release_branch_name}-${p.gitlab_project_id}" : p.helm_release_name
-      # GCP service account IDs are 6 to 30 characters: the base is cut to keep the -secrets suffix.
-      account_id = "${trimsuffix(substr(replace(lower("drupal-${p.gitlab_project_id}-${p.release_branch_name}"), "/[^a-z0-9-]/", "-"), 0, 22), "-")}-secrets"
+      # Unique per project and branch even when several projects share a namespace.
+      secret_id_prefix = replace("${p.project_name}-${p.gitlab_project_id}-${p.release_branch_name}", "/[^a-zA-Z0-9_-]/", "-")
+      # GCP service account IDs are 6 to 30 characters: a long base becomes a cut
+      # base plus a hash, so similar long branches never collide.
+      account_base = replace(lower("drupal-${p.gitlab_project_id}-${p.release_branch_name}"), "/[^a-z0-9-]/", "-")
     }
     if length(p.app_secrets) > 0
+  }
+
+  app_secret_account_ids = {
+    for k, p in local.app_secret_projects : k => "${length(p.account_base) <= 22 ? p.account_base : "${trimsuffix(substr(p.account_base, 0, 15), "-")}-${substr(sha1(p.account_base), 0, 6)}"}-secrets"
   }
 
   app_secrets = {
     for e in flatten([
       for p in var.drupal_projects_list : [
         for s in p.app_secrets : {
-          project_key       = "${p.gitlab_project_id}-${p.release_branch_name}"
+          project_key       = "${p.gitlab_project_id}:${p.release_branch_name}"
           gitlab_project_id = p.gitlab_project_id
           name              = s.name
           target_key        = s.target_key
         }
       ]
     ]) :
-    "${e.project_key}-${e.name}" => merge(e, {
-      namespace   = local.app_secret_projects[e.project_key].namespace
-      secret_id   = "${local.app_secret_projects[e.project_key].namespace}-${e.name}"
-      k8s_name    = "${local.app_secret_projects[e.project_key].prefix}-${e.name}"
+    "${e.project_key}:${e.name}" => merge(e, {
+      namespace = local.app_secret_projects[e.project_key].namespace
+      secret_id = "${local.app_secret_projects[e.project_key].secret_id_prefix}-${e.name}"
+      # The -app- infix keeps these apart from the bucket, db-user and redis Secrets.
+      k8s_name    = "${local.app_secret_projects[e.project_key].prefix}-app-${e.name}"
       k8s_sa_name = "${local.app_secret_projects[e.project_key].prefix}-secret-sync"
     })
   }
@@ -82,7 +92,7 @@ resource "google_service_account" "app_secrets" {
   for_each = local.synced_projects
 
   project      = var.project_id
-  account_id   = each.value.account_id
+  account_id   = local.app_secret_account_ids[each.key]
   display_name = "Secret sync for ${each.value.namespace}"
 }
 
@@ -143,7 +153,7 @@ resource "kubernetes_manifest" "app_secret_provider_class" {
   depends_on = [kubernetes_namespace.namespace]
 }
 
-# Writes the Kubernetes Secret <prefix>-<name> with one key: target_key, or the
+# Writes the Kubernetes Secret <prefix>-app-<name> with one key: target_key, or the
 # secret name when unset.
 resource "kubernetes_manifest" "app_secret_sync" {
   for_each = local.synced_secrets
@@ -175,6 +185,8 @@ resource "kubernetes_manifest" "app_secret_sync" {
     kubernetes_service_account_v1.app_secrets,
     google_service_account_iam_member.app_secrets_workload_identity,
     google_secret_manager_secret_iam_member.app_accessor,
+    google_secret_manager_secret_version.app_placeholder,
+    kubernetes_role_binding_v1.app_secret_sync_get,
   ]
 }
 

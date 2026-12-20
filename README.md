@@ -109,15 +109,18 @@ terraform output helm_values_for_buckets
 
 `app_secrets` keeps application secrets, such as API keys, in Secret Manager,
 which must be enabled in `project_id`. For each entry the module creates the
-Secret Manager secret `<namespace>-<name>`, with a `__placeholder__` version only.
+Secret Manager secret `<project_name>-<gitlab_project_id>-<release_branch_name>-<name>`,
+with a `__placeholder__` version only.
 
 Set `gcp_secret_sync = true` to also sync them into the project namespace
 with the
 [GKE Secret Manager add-on](https://cloud.google.com/kubernetes-engine/docs/how-to/secret-manager),
-which must run on the cluster with secret sync. The module then adds:
+which must run on the cluster with secret sync and rotation
+(`--enable-secret-sync-rotation`), so a new version replaces the placeholder.
+The module then adds:
 
 - a `SecretProviderClass` and a `SecretSync` per entry, writing the Kubernetes
-  Secret `<helm_release_name or drupal-<branch>-<id>>-<name>` with one key:
+  Secret `<helm_release_name or drupal-<branch>-<id>>-app-<name>` with one key:
   `target_key`, or the secret name when unset;
 - per project, a secrets-only GCP service account `drupal-<id>-<branch>-secrets`
   that can read only its own secrets, bound
@@ -135,7 +138,7 @@ Terraform never holds the real value. Add it as a new version; with secret sync,
 the Kubernetes Secret follows within the add-on's rotation interval:
 
 ```sh
-printf '%s' "$VALUE" | gcloud secrets versions add <namespace>-<name> --project <project_id> --data-file=-
+printf '%s' "$VALUE" | gcloud secrets versions add <secret_id> --project <project_id> --data-file=-
 ```
 
 The `app_secrets` output lists, for each entry, the secret to fill in and the
@@ -158,7 +161,7 @@ the random suffix `bucket_append_random_suffix` for the bucket name.
 | Name | Version |
 |------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.2 |
-| <a name="requirement_google"></a> [google](#requirement\_google) | >= 4.47.0 |
+| <a name="requirement_google"></a> [google](#requirement\_google) | >= 4.83.0 |
 | <a name="requirement_kubernetes"></a> [kubernetes](#requirement\_kubernetes) | >= 2.19 |
 | <a name="requirement_random"></a> [random](#requirement\_random) | >= 3.7.0 |
 ## Inputs
@@ -192,7 +195,7 @@ the random suffix `bucket_append_random_suffix` for the bucket name.
 
 | Name | Description |
 |------|-------------|
-| <a name="output_app_secrets"></a> [app\_secrets](#output\_app\_secrets) | The application secrets, keyed by `<gitlab_project_id>-<release_branch_name>-<name>`: the Secret Manager secret to fill in and, with gcp\_secret\_sync, the Kubernetes Secret and key the application reads it from. |
+| <a name="output_app_secrets"></a> [app\_secrets](#output\_app\_secrets) | The application secrets, keyed by `<gitlab_project_id>:<release_branch_name>:<name>`: the Secret Manager secret to fill in and, with gcp\_secret\_sync, the Kubernetes Secret and key the application reads it from. |
 | <a name="output_cloudsql_dumps_bucket_name"></a> [cloudsql\_dumps\_bucket\_name](#output\_cloudsql\_dumps\_bucket\_name) | CloudSQL dumps bucket name. |
 | <a name="output_details_of_used_tag_keys"></a> [details\_of\_used\_tag\_keys](#output\_details\_of\_used\_tag\_keys) | Details of the tag keys passed to this module. |
 | <a name="output_details_of_used_tag_values"></a> [details\_of\_used\_tag\_values](#output\_details\_of\_used\_tag\_values) | Details of the tag values passed to this module. |
